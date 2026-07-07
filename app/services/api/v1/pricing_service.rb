@@ -7,14 +7,25 @@ module Api::V1
     end
 
     def run
-      # TODO: Start to implement here
-      rate = RateApiClient.get_rate(period: @period, hotel: @hotel, room: @room)
-      if rate.success?
-        parsed_rate = JSON.parse(rate.body)
-        @result = parsed_rate['rates'].detect { |r| r['period'] == @period && r['hotel'] == @hotel && r['room'] == @room }&.dig('rate')
-      else
-        errors << rate.body['error']
+      entry = Rails.cache.read(cache_key)
+
+      if entry.nil?
+        errors << "Pricing for #{combination} is temporarily unavailable"
+        Rails.logger.error("PricingService: no cached rate for #{combination}")
+        return
       end
+
+      @result = entry[:rate]
+    end
+
+    private
+
+    def cache_key
+      RateCatalog.cache_key(period: @period, hotel: @hotel, room: @room)
+    end
+
+    def combination
+      [@period, @hotel, @room].join("/")
     end
   end
 end

@@ -1,45 +1,57 @@
 require "test_helper"
 
 class Api::V1::PricingControllerTest < ActionDispatch::IntegrationTest
-  test "should get pricing with all parameters" do
-    mock_body = {
-      'rates' => [
-        { 'period' => 'Summer', 'hotel' => 'FloatingPointResort', 'room' => 'SingletonRoom', 'rate' => '15000' }
-      ]
-    }.to_json
-
-    mock_response = OpenStruct.new(success?: true, body: mock_body)
-
-    RateApiClient.stub(:get_rate, mock_response) do
-      get api_v1_pricing_url, params: {
-        period: "Summer",
-        hotel: "FloatingPointResort",
-        room: "SingletonRoom"
-      }
-
-      assert_response :success
-      assert_equal "application/json", @response.media_type
-
-      json_response = JSON.parse(@response.body)
-      assert_equal "15000", json_response["rate"]
-    end
+  setup do
+    Rails.cache.clear
   end
 
-  test "should return error when rate API fails" do
-    mock_response = OpenStruct.new(success?: false, body: { 'error' => 'Rate not found' })
+  test "should get pricing when rate is cached" do
+    cache_key = RateCatalog.cache_key(period: "Summer", hotel: "FloatingPointResort", room: "SingletonRoom")
+    Rails.cache.write(cache_key, { rate: "15000", fetched_at: Time.current.iso8601 }, expires_in: 5.minutes)
 
-    RateApiClient.stub(:get_rate, mock_response) do
+    get api_v1_pricing_url, params: {
+      period: "Summer",
+      hotel: "FloatingPointResort",
+      room: "SingletonRoom"
+    }
+
+    assert_response :success
+    assert_equal "application/json", @response.media_type
+
+    json_response = JSON.parse(@response.body)
+    assert_equal "15000", json_response["rate"]
+  end
+
+  test "should return error when rate is not cached" do
+    get api_v1_pricing_url, params: {
+      period: "Summer",
+      hotel: "FloatingPointResort",
+      room: "SingletonRoom"
+    }
+
+    assert_response :internal_server_error
+    assert_equal "application/json", @response.media_type
+
+    json_response = JSON.parse(@response.body)
+    assert_includes json_response["error"], "Pricing for Summer/FloatingPointResort/SingletonRoom is temporarily unavailable"
+  end
+
+  test "should return error when cached rate has expired" do
+    cache_key = RateCatalog.cache_key(period: "Summer", hotel: "FloatingPointResort", room: "SingletonRoom")
+    Rails.cache.write(cache_key, { rate: "15000", fetched_at: Time.current.iso8601 }, expires_in: 5.minutes)
+
+    travel 6.minutes do
       get api_v1_pricing_url, params: {
         period: "Summer",
         hotel: "FloatingPointResort",
         room: "SingletonRoom"
       }
 
-      assert_response :bad_request
+      assert_response :internal_server_error
       assert_equal "application/json", @response.media_type
 
       json_response = JSON.parse(@response.body)
-      assert_includes json_response["error"], "Rate not found"
+      assert_includes json_response["error"], "temporarily unavailable"
     end
   end
 

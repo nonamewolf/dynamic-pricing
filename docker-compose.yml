@@ -4,6 +4,11 @@ services:
     ports:
       - "8080:8080"
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
   interview-dev:
     build: .
     ports:
@@ -12,5 +17,21 @@ services:
       - .:/rails
     environment:
       - RATE_API_URL=http://rate-api:8080
+      - REDIS_URL=redis://redis:6379/0
     depends_on:
       - rate-api
+      - redis
+
+  cache-update-job:
+    build: .
+    command: ./bin/rails rates:refresh_loop
+    volumes:
+      - .:/rails
+    environment:
+      - RATE_API_URL=http://rate-api:8080
+      - REDIS_URL=redis://redis:6379/0
+      - RAILS_LOG_TO_STDOUT=1
+    restart: unless-stopped
+    depends_on:
+      - rate-api
+      - redis

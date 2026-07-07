@@ -1,7 +1,7 @@
 class Api::V1::PricingController < ApplicationController
-  VALID_PERIODS = %w[Summer Autumn Winter Spring].freeze
-  VALID_HOTELS = %w[FloatingPointResort GitawayHotel RecursionRetreat].freeze
-  VALID_ROOMS = %w[SingletonRoom BooleanTwin RestfulKing].freeze
+  VALID_PERIODS = RateCatalog::PERIODS
+  VALID_HOTELS = RateCatalog::HOTELS
+  VALID_ROOMS = RateCatalog::ROOMS
 
   before_action :validate_params
 
@@ -15,7 +15,7 @@ class Api::V1::PricingController < ApplicationController
     if service.valid?
       render json: { rate: service.result }
     else
-      render json: { error: service.errors.join(', ') }, status: :bad_request
+      render json: { error: service.errors.join(', ') }, status: :internal_server_error
     end
   end
 
