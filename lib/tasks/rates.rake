@@ -6,7 +6,7 @@
 
   desc "Run rates refresh cycles in an endless loop"
   task refresh_loop: :environment do
-    interval = Integer(ENV.fetch("RATES_REFRESH_INTERVAL_SECONDS", "240"))
+    interval = Integer(ENV.fetch("RATES_REFRESH_INTERVAL_SECONDS", "270"))
     reader, writer = IO.pipe
 
     # This is required for a graceful shutdown
