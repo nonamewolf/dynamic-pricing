@@ -1,4 +1,4 @@
-  namespace :rates do
+namespace :rates do
   desc "Run a single rates refresh cycle"
   task refresh: :environment do
     RatesRefreshService.new.run
@@ -12,17 +12,17 @@
     # This is required for a graceful shutdown
     Signal.trap("TERM") { writer.write_nonblock("x") }
     Signal.trap("INT") { writer.write_nonblock("x") }
-    Rails.logger.info("rates:refresh_loop started, interval: #{interval}s")
+    Rails.logger.info("event=rates_refresh_loop state=started interval_s=#{interval}")
 
     loop do
       begin
         Rake::Task["rates:refresh"].execute
       rescue StandardError => e
-        Rails.logger.error("rates:refresh_loop cycle failed: #{e.class}: #{e.message}")
+        Rails.logger.error(%(event=rates_refresh_loop outcome=cycle_crash error=#{e.class} message="#{e.message}"))
       end
       break if reader.wait_readable(interval)
     end
 
-    Rails.logger.info("rates:refresh_loop stopped")
+    Rails.logger.info("event=rates_refresh_loop state=stopped")
   end
 end

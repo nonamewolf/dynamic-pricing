@@ -20,6 +20,20 @@ Rails.application.configure do
   # Enable Redis cache
   config.cache_store = :redis_cache_store, { url: ENV.fetch("REDIS_URL", "redis://localhost:6379/0") }
 
+  file_logger = ActiveSupport::Logger.new(Rails.root.join("log", "development.log"))
+  file_logger.formatter = ::Logger::Formatter.new
+  file_logger.progname = ENV.fetch("SERVICE_NAME", "dynamic-pricing")
+
+  if ENV["RAILS_LOG_TO_STDOUT"].present?
+    STDOUT.sync = true
+    stdout_logger = ActiveSupport::Logger.new(STDOUT)
+    stdout_logger.formatter = ::Logger::Formatter.new
+    stdout_logger.progname = file_logger.progname
+    config.logger = ActiveSupport::BroadcastLogger.new(file_logger, stdout_logger)
+  else
+    config.logger = file_logger
+  end
+
   # Print deprecation notices to the Rails logger.
   config.active_support.deprecation = :log
 

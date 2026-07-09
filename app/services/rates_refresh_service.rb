@@ -2,29 +2,32 @@ class RatesRefreshService < BaseService
   RATE_TTL = 5.minutes
   MAX_ATTEMPTS = 6
   RETRYABLE_HTTP_CODES = [500].freeze
-  VALID_RATE_FORMAT = /\A\d+(\.\d+)?\z/ # non-negative integers and decimals e.g. "51300", 13400, "12.50"
+  VALID_RATE_FORMAT = /\A\d+(\.\d+)?\z/
 
   cattr_accessor :consecutive_failed_cycles, default: 0
 
   def run
+    started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     entries = fetch_with_retries
 
     if entries.blank?
       self.consecutive_failed_cycles += 1
-      Rails.logger.error("RatesRefreshService: #{errors.last} (consecutive failed cycles: #{consecutive_failed_cycles})")
+      Rails.logger.error(%(event=rates_refresh outcome=error reason="#{errors.last}" attempts=#{@attempts_used} consecutive_failed_cycles=#{consecutive_failed_cycles} duration_ms=#{duration_ms(started_at)}))
       return
     end
 
     self.consecutive_failed_cycles = 0
     Rails.cache.write_multi(entries, expires_in: RATE_TTL)
     @result = entries.size
-    Rails.logger.info("RatesRefreshService: refreshed #{entries.size} of #{RateCatalog.combinations.size} rates")
+    Rails.logger.info(%(event=rates_refresh outcome=ok refreshed=#{entries.size} expected=#{RateCatalog.combinations.size} attempts=#{@attempts_used} duration_ms=#{duration_ms(started_at)}))
   end
 
   private
 
   def fetch_with_retries
     1.upto(max_attempts) do |attempt|
+      @attempts_used = attempt
+
       begin
         response = RateApiClient.get_rates(attributes: RateCatalog.combinations)
 
@@ -44,7 +47,7 @@ class RatesRefreshService < BaseService
       end
 
       if attempt < max_attempts
-        Rails.logger.warn("RatesRefreshService: attempt #{attempt} of #{max_attempts} failed (#{failure}), retrying in #{attempt}s")
+        Rails.logger.warn(%(event=rates_refresh_attempt attempt=#{attempt} max_attempts=#{max_attempts} failure="#{failure}" retry_in_s=#{attempt}))
         sleep(attempt)
       else
         errors << "rate-api still failing after #{max_attempts} #{'attempt'.pluralize(max_attempts)}, last failure: #{failure}"
@@ -56,6 +59,10 @@ class RatesRefreshService < BaseService
 
   def max_attempts
     @max_attempts ||= consecutive_failed_cycles >= 2 ? 1 : MAX_ATTEMPTS
+  end
+
+  def duration_ms(started_at)
+    ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round
   end
 
   def build_entries(body)

@@ -11,10 +11,11 @@ module Api::V1
 
       if entry.nil?
         errors << "Pricing for #{combination} is temporarily unavailable"
-        Rails.logger.error("PricingService: no cached rate for #{combination}")
+        Rails.logger.error("event=pricing_lookup outcome=miss combination=#{combination}")
         return
       end
 
+      Rails.logger.info("event=pricing_lookup outcome=hit combination=#{combination}")
       @result = entry[:rate]
     end
 
