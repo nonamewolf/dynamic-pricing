@@ -42,11 +42,12 @@ class RatesRefreshServiceTest < ActiveSupport::TestCase
   end
 
   test "recovers from a mixed sequence of failures within one cycle" do
-    service, calls = run_refresh([:timeout, FakeResponse.new(200, "{not json"), FakeResponse.new(500, ""), ok_response])
+    responses = [:timeout, :connection_refused, FakeResponse.new(200, "{not json"), FakeResponse.new(500, ""), ok_response]
+    service, calls = run_refresh(responses)
 
     assert service.valid?
     assert_equal 36, service.result
-    assert_equal 4, calls.size
+    assert_equal 5, calls.size
     assert_equal 0, RatesRefreshService.consecutive_failed_cycles
   end
 
@@ -149,6 +150,7 @@ class RatesRefreshServiceTest < ActiveSupport::TestCase
       calls << attributes
       response = queue.shift
       raise Net::ReadTimeout if response == :timeout
+      raise Errno::ECONNREFUSED if response == :connection_refused
       response
     end
 

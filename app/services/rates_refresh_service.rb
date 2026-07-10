@@ -44,6 +44,8 @@ class RatesRefreshService < BaseService
         end
       rescue Net::ReadTimeout
         failure = "read timeout"
+      rescue Net::OpenTimeout, Errno::ECONNREFUSED, SocketError => e
+        failure = "connection failed: #{e.class}"
       end
 
       if attempt < max_attempts
