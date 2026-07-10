@@ -22,6 +22,39 @@ class Api::V1::PricingControllerTest < ActionDispatch::IntegrationTest
     assert_equal "15000", json_response["rate"]
   end
 
+  test "should never contact rate-api from the request path" do
+    cache_key = RateCatalog.cache_key(period: "Summer", hotel: "FloatingPointResort", room: "SingletonRoom")
+    Rails.cache.write(cache_key, { rate: "15000", fetched_at: Time.current.iso8601 }, expires_in: 5.minutes)
+
+    never_called = ->(*, **) { flunk "rate-api must not be called from the request path" }
+    RateApiClient.stub(:get_rates, never_called) do
+      RateApiClient.stub(:get_rate, never_called) do
+        get api_v1_pricing_url, params: {
+          period: "Summer",
+          hotel: "FloatingPointResort",
+          room: "SingletonRoom"
+        }
+      end
+    end
+
+    assert_response :success
+  end
+
+  test "should serve integer rates exactly as the rate api returned them" do
+    cache_key = RateCatalog.cache_key(period: "Summer", hotel: "FloatingPointResort", room: "SingletonRoom")
+    Rails.cache.write(cache_key, { rate: 13400, fetched_at: Time.current.iso8601 }, expires_in: 5.minutes)
+
+    get api_v1_pricing_url, params: {
+      period: "Summer",
+      hotel: "FloatingPointResort",
+      room: "SingletonRoom"
+    }
+
+    assert_response :success
+    json_response = JSON.parse(@response.body)
+    assert_equal 13400, json_response["rate"]
+  end
+
   test "should return error when rate is not cached" do
     get api_v1_pricing_url, params: {
       period: "Summer",
