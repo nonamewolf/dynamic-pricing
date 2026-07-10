@@ -1,82 +1,96 @@
 <div align="center">
-   <img src="/img/logo.svg?raw=true" width=600 style="background-color:white;">
+   <img src="docs/img/logo.svg?raw=true" width=600 style="background-color:white;">
 </div>
 
 # Backend Engineering Take-Home Assignment: Dynamic Pricing Proxy
+## A submission by Artem Bulyha.
+Thank you for evaluating my submission. This has been a lot of fun! 
 
-Welcome to the Tripla backend engineering take-home assignment\! 🧑‍💻 This exercise is designed to simulate a real-world problem you might encounter as part of our team.
+## Solution explanation 
+<img src="docs/img/solution_arch_1.png?raw=true" width=600 style="background-color:white;">
 
-⚠️ **Before you begin**, please review the main [FAQ](/README.md#frequently-asked-questions). It contains important information, **including our specific guidelines on how to submit your solution.**
+At the core of this solution, there is a `cache-update-job` component, which is a Rake task that runs every 4 minutes 30 seconds in a separate Docker container.
+<br />
+This component fetches all possible 36 combinations of rates in one batch rates update request to `rate-api`.
+<br />
+There are 6 attempts to get rates per update cycle. If the component encounter HTTP500, degraded HTTP200(missing rates), or connection issues a retry is attempted. 
+<br /> 
+If two consecutive update cycles are failed(12 failed requests total), the number of retries per cycle drops to 1 until at least one successful attempt. 
 
-## The Challenge
+**Average daily quota usage**: ~447 requests
+**Average availability**: ~99.95% (one 4m30s outage window in 6 days)
 
-At Tripla, we use a dynamic pricing model for hotel rooms. Instead of static, unchanging rates, our model uses a real-time algorithm to adjust prices based on market demand and other data signals. This helps us maximize both revenue and occupancy.
+For detailed calculations and explanations for every decision please read the next section.
 
-Our Data and AI team built a powerful model to handle this, but its inference process is computationally expensive to run. To make this product more cost-effective, we analyzed the model's output and found that a calculated room rate remains effective for up to 5 minutes.
+## How I came up with the solution 
+The core requirement is clear - we need to be able to serve 10k incoming requests with valid hotel rates, each having a 5 minute TTL,
+with a catch of `rate-api` having a strict 1000r/day daily quota. 
 
-This insight presents a great optimization opportunity, and that's where you come in.
+Rates need to be cached. But fetching a single rate will result into 10368 r/day (1x36x12x24) which is far beyond the quota.
+Luckily, `rate-api` supports batch requests. 
 
-## Your Mission
-
-Your mission is to build an efficient service that acts as an intermediary to our dynamic pricing model. This service will be responsible for providing rates to our users while respecting the operational constraints of the expensive model behind it.
-
-You will start with a Ruby on Rails application that is already integrated with our dynamic pricing model. However, the current implementation fetches a new rate for every single request. Your mission is to ensure this service handles the pricing models' constraints.
-
-## Core Requirements
-
-1. Review the pricing model's API and its constraints. The model's docker image and documentation are hosted on dockerhub:  [tripladev/rate-api](https://hub.docker.com/r/tripladev/rate-api).
-
-2. Ensure rate validity. A rate fetched from the pricing model is considered valid for 5 minutes. Your service must ensure that any rate it provides for a given set of parameters (`period`, `hotel`, `room`) is no older than this 5-minute window.
-
-3. Honor throughput requirements. Your solution must be able to handle at least 10,000 requests per day from our users while using a single API token.
-
-## How We'll Evaluate Your Work
-
-This isn't just about getting the right answer. We're excited to see how you approach the problem. Treat this as you would a production-ready feature.
-
-  * We'll be looking for clean, well-structured, and testable code. Feel free to add dependencies or refactor the existing scaffold as you see fit.
-  * How do you decide on your approach to meeting the performance and cost requirements? Documenting your thought process is a great way to share this.
-  * A reliable service anticipates failure. How does your service behave if the pricing model is slow, or returns an error? Providing descriptive error messages to the end-user is a key part of a robust API.
-  * We want to see how you work around constraints and navigate an existing codebase to deliver a solution.
-
-
-## Minimum Deliverables
-
-1.  A link to your Git repository containing the complete solution.
-2.  Clear instructions in the `README.md` on how to build, test, and run your service.
-
-We highly value seeing your thought process. A great submission will also include documentation (e.g., in the `README.md`) discussing the design choices you made. Consider outlining different approaches you considered, their potential tradeoffs, and a clear rationale for why you chose your final solution.
-
-## Development Environment Setup
-
-The project scaffold is a minimal Ruby on Rails application with a `/api/v1/pricing` endpoint. While you're free to configure your environment as you wish, this repository is pre-configured for a Docker-based workflow that supports live reloading for your convenience.
-
-The provided `Dockerfile` builds a container with all necessary dependencies. Your local code is mounted directly into the container, so any changes you make on your machine will be reflected immediately. Your application will need to communicate with the external pricing model, which also runs in its own Docker container.
-
-### Quick Start Guide
-
-Here is a list of common commands for building, running, and interacting with the Dockerized environment.
-
-```bash
-
-# --- 1. Build & Run The Main Application ---
-# Build and run the Docker compose
-docker compose up -d --build
-
-# --- 2. Test The Endpoint ---
-# Send a sample request to your running service
-curl 'http://localhost:3000/api/v1/pricing?period=Summer&hotel=FloatingPointResort&room=SingletonRoom'
-
-# --- 3. Run Tests ---
-# Run the full test suite
-docker compose exec interview-dev ./bin/rails test
-
-# Run a specific test file
-docker compose exec interview-dev ./bin/rails test test/controllers/pricing_controller_test.rb
-
-# Run a specific test by name
-docker compose exec interview-dev ./bin/rails test test/controllers/pricing_controller_test.rb -n test_should_get_pricing_with_all_parameters
+<br />
+Looking at the Rates data model, there are only 36 possible combinations of rates:
+```json
+- `period`: `Summer`, `Autumn`, `Winter`, `Spring`
+- `hotel`: `FloatingPointResort`, `GitawayHotel`, `RecursionRetreat`
+- `room`: `SingletonRoom`, `BooleanTwin`, `RestfulKing`
 ```
+4x3x3 = 36 combinations.
+Which means we can refresh all 36 combinations in one request every 5 minutes which gives us 288r/day (12*24).
 
+So, at first, it looks like a classic case of a cache-aside caching strategy:
+<br />
+<img src="docs/img/initial_arch_1.png?raw=true" width=600 style="background-color:white;">
 
-Good luck, and we look forward to seeing what you build\!
+That is, of course, if we live in a real world where all APIs work perfectly. 
+In a real world, `rate-api` would have it's own observability stack where we could find out what kind of responses we can expect from it.
+For our case, let's create a simple load test that fires 1010 request at the `rate-api` container and take a look at the results after running it multiple times:
+<br />
+<img src="docs/img/rate_api_load_test_result.png?raw=true" width=600 style="background-color:white;">
+
+We can draw some very important conclusions here:
+1. There is a ~28.4% chance of getting a faulty response from `rate-api`.
+2. `rate-api` can return HTTP200 but forget to actually include rates.
+3. Quota is being burned even when do not get rates.
+4. Fetching all 36 rate combinations is possible and doesn't drain our quota any faster.
+5. `rate-api` can give us a 30s+ timeout. 
+
+**First of all, our main action item here is to go talk to the `rate-api` team.** We know that it's owned by one of our teams. 
+So the main goal here is to try to influence them and talk to them so we can improve the `rate-api` contract. It shouldn't return HTTP200 with missing rates.
+It shouldn't burn our quota if we don't get rates either. How can we improve it's availability? Current numbers are looking bleak. 
+
+At this point, it is clear that we need a retry mechanism for our rates refresh. 
+But with `rate-api` having a ~28.4% chance of returning a faulty response, sometimes it can get a couple of retries to get rates.
+retries == latency.
+**In my opinion, when you sell things to people on the internet, smooth user experience is very important.** 
+So I have decided to remove the burden of latency from the user. For that we need to extract the rates refresh logic into a scheduled job, 
+that will refresh rates before they expire. 
+Where should we execute this job? 
+Doing it in the `dynamic-pricing` in-process is a bad idea:
+- ActiveJob or anything else executed inside Puma will be executed in multiple threads. This will potentially result in the thundering herd problem quickly exhausting our quota. 
+- What if `dynamic-pricing` container scales up to multiple instances? We would be wasting the machine resources e.g. CPU usage.
+
+While the first problem can be mitigated with a Redis lock, in my opinion there is a better solution for both issues.
+Therefore, I have decided to extract a rates refresh job in a separate container and point `dynamic-pricing` service to the Redis only.
+Next, let's refine the retry mechanism:  
+P(full-cycle failure) = p⁶ = 0.284⁶ = 0.052%. With 320 cycles/day, our outage window is roughly 0.17/day -> once per 6 days. 
+Which brings our availability to 99.95% while giving our customers the best possible latency. Not bad at all!
+It is worth noting that each attempt is being spaced by backoff. 
+
+What about our quota usage? Of course, having to retry every single request and exhausting our quota is astronomically improbable. 
+On average, we need 1.4 attempts to receive a succesful response, making our average quota usage around 320*1.4=~447 requests/day.
+
+There is one more safeguard we need to introduce. Real-life outages do not follow probability and can last hours. 
+In this case if we have 2 or more consecutive failed cycles(12 total failed requests), let's reduce the number of retries to 1 until `rate-api` becomes healthy again and gives us at least 1 health response.
+
+Now we need to improve our logging and add some tests that reflect our edge cases and we are good. 
+
+## AI Usage Disclosure & Setup
+
+I use Claude Code Fable 5/Opus 4.8 for the following:
+1. Generate Ruby code.
+2. Generate Ruby tutorials/explain Ruby concepts.
+3. Analyze architectural decisions. 
+4. Analyze logs/load-test results. 
+
