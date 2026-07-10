@@ -4,15 +4,15 @@
 
 # Backend Engineering Take-Home Assignment: Dynamic Pricing Proxy
 
-## A submission by Artem Bulyha
+_A submission by Artem Bulyha_
 
 Thank you for evaluating my submission. This has been a lot of fun!
 
-## Solution explanation
+## Solution TL;DR
 
 <img src="docs/img/solution_arch_1.png?raw=true" width=600 style="background-color:white;">
 
-At the core of this solution, there is a `cache-update-job` component — a Rake task that runs every 4 minutes 30 seconds in a separate Docker container.
+At the core of this solution, there is a `cache-update-job` component - a Rake task that runs every 4 minutes 30 seconds in a separate Docker container.
 
 This component fetches all 36 possible combinations of rates in one batch rates-update request to `rate-api`.
 
@@ -27,7 +27,7 @@ For detailed calculations and explanations for every decision, please read the n
 
 ## How I came up with the solution
 
-The core requirement is clear — we need to be able to serve 10k incoming requests with valid hotel rates, each having a 5-minute TTL,
+The core requirement is clear - we need to be able to serve 10k incoming requests with valid hotel rates, each having a 5-minute TTL,
 with a catch of `rate-api` having a strict 1000 r/day quota.
 
 Rates need to be cached. But fetching a single rate at a time will result in 10,368 r/day (1 × 36 × 12 × 24), which is far beyond the quota.
@@ -94,6 +94,29 @@ In this case, if we have 2 or more consecutive failed cycles (12 failed requests
 
 Now we need to improve our logging and add some tests that reflect our edge cases, and we are good.
 
+## Build, run & test
+
+Build and start the whole stack (`rate-api`, Redis, the `dynamic-pricing` API, and the `cache-update-job`):
+
+```bash
+docker compose up -d --build
+```
+
+The cache warms up ~10 seconds after boot - the refresh job runs immediately on start, not after the first interval.
+
+Request a rate:
+
+```bash
+curl 'http://localhost:3000/api/v1/pricing?period=Summer&hotel=FloatingPointResort&room=SingletonRoom'
+# => {"rate":"41600"}
+```
+
+Run the tests:
+
+```bash
+docker compose exec interview-dev ./bin/rails test
+```
+
 ## AI Usage Disclosure & Setup
 
 I use Claude Code (Fable 5 / Opus 4.8) for the following:
@@ -102,3 +125,7 @@ I use Claude Code (Fable 5 / Opus 4.8) for the following:
 2. Generate Ruby tutorials / explain Ruby concepts.
 3. Analyze architectural decisions.
 4. Analyze logs / load-test results.
+
+**My workflow:** the architectural decisions are mine, most of the Ruby code is Claude's.
+Every design decision in this README started as my proposal and was stress-tested in discussion - corrections went in both directions.
+I do not submit code I cannot explain and defend. 
